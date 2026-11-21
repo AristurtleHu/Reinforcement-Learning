@@ -167,6 +167,11 @@ class ApproximateQAgent(PacmanQAgent):
     """
     def __init__(self, extractor='IdentityExtractor', **args):
         self.featExtractor = util.lookup(extractor, globals())()
+        if 'BetterExtractor' in extractor:
+            # Linear function approximation benefits from a smaller learning
+            # rate and a longer horizon than the tabular default.
+            args.setdefault('alpha', 0.08)
+            args.setdefault('gamma', 0.87)
         PacmanQAgent.__init__(self, **args)
         self.weights = util.Counter()
 
@@ -205,10 +210,75 @@ class ApproximateQAgent(PacmanQAgent):
             pass
 
 class BetterExtractor(FeatureExtractor):
-    "Your extractor entry goes here.  Add features for capsuleClassic."
-    
+    """
+       Features for capsuleClassic: food, capsules, scared ghosts (to hunt),
+       active ghosts (danger), and dead ends. All values are expressed on a
+       similar scale so that the linear Q-function learns quickly.
+    """
+
     def getFeatures(self, state, action):
-        features = SimpleExtractor().getFeatures(state, action)
-        # Add more features here
-        "*** YOUR CODE HERE ***"
+        features = util.Counter()
+        walls = state.getWalls()
+        food = state.getFood()
+        ghosts = state.getGhostStates()
+        capsules = state.getCapsules()
+
+        x, y = state.getPacmanPosition()
+        dx, dy = Actions.directionToVector(action)
+        next_x, next_y = int(x + dx), int(y + dy)
+        pos = (next_x, next_y)
+
+        distances = bfsDistances(pos, walls)
+        neighbours = len(Actions.getLegalNeighbors(pos, walls))
+
+        scared = [g for g in ghosts if g.scaredTimer > 0]
+        active = [g for g in ghosts if g.scaredTimer == 0]
+        activeDist = [distances[(int(g.getPosition()[0]),
+                                 int(g.getPosition()[1]))]
+                      for g in active]
+        scaredDist = [distances[(int(g.getPosition()[0]),
+                                 int(g.getPosition()[1]))]
+                      for g in scared]
+        minActive = min(activeDist) if activeDist else 10.0
+        minScared = min(scaredDist) if scaredDist else 10.0
+
+        foodDist = [distances[f] for f in food.asList() if f in distances]
+        capsuleDist = [distances[c] for c in capsules if c in distances]
+
+        features["bias"] = 1.0
+
+        features["eats-food"] = float(food[next_x][next_y])
+        if foodDist:
+            features["closest-food"] = 0.75 / (min(foodDist) + 1.0)
+
+        features["eats-capsule"] = 0.5 * float(pos in capsules)
+        if capsuleDist:
+            features["closest-capsule"] = 3.0 / (min(capsuleDist) + 1.0)
+
+        features["#-scared-ghosts"] = 0.5 * len(scared) / 3.0
+        if scared:
+            features["closest-scared-ghost"] = 1.0 / (minScared + 1.0)
+            features["eats-ghost"] = 0.75 * float(sum(
+                manhattanDistance(pos, g.getPosition()) <= 1
+                for g in scared))
+
+        if active:
+            features["closest-active-ghost"] = -1.5 / (minActive + 1.0)
+
+        # Dead ends are dangerous; the learned weight becomes negative.
+        features["dead-end"] = 2.0 * float(neighbours <= 1)
+
         return features
+
+
+def bfsDistances(start, walls):
+    "Shortest-path distances from start to every reachable cell."
+    distances = {start: 0}
+    fringe = [start]
+    while fringe:
+        position = fringe.pop(0)
+        for neighbor in Actions.getLegalNeighbors(position, walls):
+            if neighbor not in distances:
+                distances[neighbor] = distances[position] + 1
+                fringe.append(neighbor)
+    return distances
