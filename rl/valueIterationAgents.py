@@ -139,7 +139,14 @@ class AsynchronousValueIterationAgent(ValueIterationAgent):
         ValueIterationAgent.__init__(self, mdp, discount, iterations)
 
     def runValueIteration(self):
-        "*** YOUR CODE HERE ***"
+        states = self.mdp.getStates()
+        for i in range(self.iterations):
+            state = states[i % len(states)]
+            actions = self.mdp.getPossibleActions(state)
+            if actions:
+                self.values[state] = max(
+                    self.computeQValueFromValues(state, action)
+                    for action in actions)
 
 class PrioritizedSweepingValueIterationAgent(AsynchronousValueIterationAgent):
     """
